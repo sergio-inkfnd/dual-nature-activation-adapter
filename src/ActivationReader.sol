@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: CC0-1.0
+pragma solidity ^0.8.20;
+
+import {IDualNatureActivationAdapter} from "./IDualNatureActivationAdapter.sol";
+
+/// @notice Example consumer for an adapter already vetted for this chain and mirror.
+/// @dev Check ERC-165 separately. Source the expected base and unit independently.
+library ActivationReader {
+    uint8 internal constant UNKNOWN = 255;
+
+    /// @dev This example budgets 150,000 gas for the adapter. Leave enough gas
+    ///      in the caller to handle failure. This limit is local integration policy.
+    function read(address adapter, address mirror, uint256 tokenId, address expectedBase, uint256 expectedUnit)
+        internal
+        view
+        returns (uint8)
+    {
+        if (adapter == address(0) || mirror == address(0) || expectedBase == address(0) || expectedUnit == 0) {
+            return UNKNOWN;
+        }
+
+        bytes memory input = abi.encodeCall(IDualNatureActivationAdapter.readActivation, (mirror, tokenId));
+        uint256[3] memory words;
+        bool ok;
+        assembly ("memory-safe") {
+            // Copy at most three words, even for oversized return or revert data.
+            ok := staticcall(150000, adapter, add(input, 32), mload(input), words, 96)
+            ok := and(ok, eq(returndatasize(), 96))
+        }
+        // Compare full words before narrowing. Dirty high bits invalidate the answer.
+        if (!ok || words[0] > 2 || words[1] != uint160(expectedBase) || words[2] != expectedUnit) {
+            return UNKNOWN;
+        }
+        return uint8(words[0]);
+    }
+}
