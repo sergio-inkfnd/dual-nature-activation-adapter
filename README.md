@@ -20,7 +20,19 @@ function readActivation(address mirror, uint256 tokenId)
 
 For a known state, `unit` is the pair’s fixed conversion size. **A permanent NFT has zero redeemable tokens even when the unit is positive.** Quotrons supports permanent activation only. It never produces code 1.
 
-### What the replay shows
+### Quotrons on Ink
+
+On Ink, the token records linked Terminals and the upgradeable Terminals contract records permanent ones. The [Ink fork tests](fork/InkFork.t.sol) follow **#1343** through a hardwire. The owner kept the same NFT, its ownership record moved to Terminals and one QUOTRON burned.
+
+**Use the [checked Ink reader](script/ReadInk.s.sol) for an Ink lookup.** The adapter checks the token and proxy bytecode. The reader also verifies the active implementation address and bytecode at the same block. A new implementation needs review even if the proxy address stays the same.
+
+```sh
+forge script script/ReadInk.s.sol:ReadInk --sig 'run(uint256)' 3 --fork-url https://rpc-gel.inkonchain.com --fork-block-number 65263184
+```
+
+At this block, #3 is Linked, #3763 is Permanent and #51 is in the available ID pool, so it returns Unknown. [See the deployment addresses, upgrade and hardwire evidence](INK.md).
+
+### Quotrons on Robinhood Chain
 
 The [archive tests](fork/QuotronsFork.t.sol) evaluate the adapter locally against historical Robinhood Chain state.
 
@@ -45,7 +57,8 @@ The [archive tests](fork/QuotronsFork.t.sol) evaluate the adapter locally agains
 | [Quotrons reference adapter](src/QuotronsActivationAdapter.sol) | Deployment selection, ownership and hardwire checks |
 | [Example consumer](src/ActivationReader.sol) | Exact response validation against independently expected values |
 | [Adapter tests](test/QuotronsActivationAdapter.t.sol) · [Reader tests](test/ActivationReader.t.sol) | Synthetic data, ID boundaries, malformed responses and fuzz tests |
-| [Fork tests](fork/QuotronsFork.t.sol) | Two deployments and seven historical blocks |
+| [Ink fixtures](test/InkObservation.t.sol) · [Ink forks](fork/InkFork.t.sol) | Split ownership, pooled IDs, hardwiring and proxy upgrades across five historical blocks |
+| [Robinhood Chain forks](fork/QuotronsFork.t.sol) | Two deployments and seven historical blocks |
 
 ### Reproduce the results
 
@@ -73,8 +86,13 @@ try {
 }
 ```
 
-The fork suite reads historical blocks from `https://robinhood.drpc.org` by default. Set `ROBINHOOD_RPC_URL` to another chain 4663 archive endpoint if needed. A pruned endpoint may serve current data but fail on these blocks. The tests run in a local EVM and broadcast nothing.
+The fork tests run in a local EVM and broadcast nothing. Each network needs an archive endpoint. To test just one network, append its filter to the fork command.
 
-**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 23 local tests and 7 fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
+| Network | Default archive | Environment override | Filter |
+| --- | --- | --- | --- |
+| Ink (57073) | `https://rpc-gel.inkonchain.com` | `INK_RPC_URL` | `--match-contract InkForkTest` |
+| Robinhood Chain (4663) | `https://robinhood.drpc.org` | `ROBINHOOD_RPC_URL` | `--match-contract QuotronsForkTest` |
+
+**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 33 local tests, 7 Ink fork tests and 7 Robinhood Chain fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
 
 This is an independent discussion draft alongside [ethereum/ERCs#2459](https://github.com/ethereum/ERCs/pull/2459). It introduces no registry or changes to the core proposal. The sample adapter is undeployed and unaudited.

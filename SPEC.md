@@ -1,6 +1,6 @@
 # Companion interface for legacy activation reads
 
-**Discussion draft** · [Review guide](README.md) · [Reference deployment evidence](QUOTRONS.md)
+**Discussion draft** · [Review guide](README.md) · [Ink evidence](INK.md) · [Robinhood Chain evidence](QUOTRONS.md)
 
 ## Abstract
 
@@ -62,8 +62,10 @@ A known observation describes the current association. It does not confer [ERC-7
 
 A marketplace that promises a state at delivery must enforce the buyer’s terms at the ownership change, atomically with payment. A displayed observation cannot do that. If the legacy transfer rules prevent verification, the marketplace must decline that protected fill. A matching state cannot identify a previous lifetime of a recycled ID.
 
-Treat adapter choice as a trust decision. A dishonest adapter can return a valid-looking tuple. Pin the chain and reviewed source identities. For a proxy, a stable proxy code hash alone cannot establish the current implementation. Reassess changed dependencies before returning known states. The [Quotrons example](src/QuotronsActivationAdapter.sol) restricts reads to two specific non-proxy pairs.
+Treat adapter choice as a trust decision. A dishonest adapter can return a valid-looking tuple. Pin the chain and reviewed source identities. For a proxy, a stable proxy code hash alone cannot establish the current implementation. Reassess changed dependencies before relying on a known state.
+
+The [Quotrons example](src/QuotronsActivationAdapter.sol) recognizes two non-proxy pairs on Robinhood Chain and one pair on Ink. The Ink mirror has no getter for its proxy implementation slot. An Ink consumer must independently verify the implementation address and runtime code hash at the observation block or treat the result as Unknown. The [Foundry reader](script/ReadInk.s.sol) demonstrates this check offchain. The Solidity adapter alone cannot enforce it.
 
 ## Test cases
 
-The [review guide](README.md) links the executable tests. A conforming adapter should exercise known observations for the modes it supports and unknown responses for absent IDs, unsupported deployments and insufficient evidence. This example exercises Redeemable in a synthetic reader test only. Neither Quotrons pair grants that right.
+The [review guide](README.md) links the executable tests. A conforming adapter should exercise known observations for the modes it supports and unknown responses for absent IDs, unsupported deployments and insufficient evidence. This example exercises Redeemable in a synthetic reader test only. None of the three Quotrons pairs grants that right.

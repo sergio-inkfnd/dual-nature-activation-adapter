@@ -1,6 +1,6 @@
-# Quotrons reference implementation
+# Quotrons on Robinhood Chain
 
-[Review guide](README.md) · [Companion specification](SPEC.md) · [Source](src/QuotronsActivationAdapter.sol) · [Archive tests](fork/QuotronsFork.t.sol)
+[Review guide](README.md) · [Companion specification](SPEC.md) · [Source](src/QuotronsActivationAdapter.sol) · [Archive tests](fork/QuotronsFork.t.sol) · [Ink deployment](INK.md)
 
 ## The check that matters
 
@@ -67,4 +67,4 @@ The middle two rows show why caching a previous result by token ID is unsafe. Ev
 - **Delivery.** In the original base, sending a linked Terminal to an exempt recipient moves the liquid unit and dissolves the Terminal. The successor rejects that transfer. Both can report Linked before the attempt.
 - **Approval safety.** The original mirror can retain a per-ID approval across hardwiring or dissolution. A read-only adapter cannot change that behavior.
 - **Migration.** An ID can exist on two mirrors at once. This adapter makes no decision about which deployment a community recognizes. Do not combine observations into a cross-chain supply figure, infer beneficial ownership or treat a record on an old mirror as a claim on a new one.
-- **Coverage.** Other deployments, including Ink, are outside these two address and code bindings. The adapter does not inspect wallets, trade NFTs or perform redemption.
+- **Coverage.** [Quotrons on Ink](INK.md) uses separate ownership records and an upgradeable mirror. Only the three documented pairs are supported. The adapter does not trade NFTs or perform redemption.

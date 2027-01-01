@@ -17,9 +17,21 @@ interface IQuotronsMirror {
     function ownerOf(uint256 id) external view returns (address);
 }
 
-/// @notice Current activation state of the two original Robinhood Chain Quotrons pairs.
-/// @dev The fixed identities below are part of the interpretation of isHardwired.
-///      No registry, owner, cached state, transfer authority or fallback to a different pair.
+interface IInkQuotrons {
+    function terminals() external view returns (address);
+    function darkOwnerOf(uint256 id) external view returns (address);
+    function darkBalanceOf(address account) external view returns (uint256);
+    function isIdAvailable(uint256 id) external view returns (bool);
+}
+
+interface IInkTerminals {
+    function hardwiredOwnerOf(uint256 id) external view returns (address);
+}
+
+/// @notice Current activation state for Quotrons on Robinhood Chain and Ink.
+/// @dev Ink's immutable token determines the activation flag. Its Terminals proxy can
+///      change implementation. Check the active implementation separately at the same
+///      block (see script/ReadInk.s.sol) before relying on an Ink observation.
 contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     uint8 internal constant LINKED = 0;
     uint8 internal constant PERMANENT = 2;
@@ -31,6 +43,8 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     address private constant ORIGINAL_MIRROR = 0xbde7BEc47cbFc689e5E952B6cdD113A500abcd83;
     address private constant SUCCESSOR = 0x5a86828Efd322bfb16d93cFeD16EE9BC14940D7F;
     address private constant SUCCESSOR_MIRROR = 0x027ACa2794E44f24950D81227DcD516FfBB49d6e;
+    address private constant INK = 0xfe858a0Dd13DB45Cc11E89902B44e139865e2012;
+    address private constant INK_TERMINALS = 0x69b56842c64bBEAa58A7B7659761059E34147Be1;
 
     function supportsInterface(bytes4 id) external pure override returns (bool) {
         return id == type(IERC165).interfaceId || id == type(IDualNatureActivationAdapter).interfaceId;
@@ -45,13 +59,22 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     {
         base = _resolve(mirror);
         if (base == address(0)) return (UNKNOWN, address(0), 0);
-        state = _observe(base, mirror, tokenId);
+        state = base == INK ? _observeInk(base, mirror, tokenId) : _observe(base, mirror, tokenId);
         if (state == UNKNOWN) return (UNKNOWN, address(0), 0);
         return (state, base, UNIT);
     }
 
-    // Pinned non-proxy runtime code on chain 4663. A matching ABI alone is insufficient.
+    // Select by chain, contract addresses and runtime hashes. On Ink the mirror
+    // hash authenticates only the proxy shell, never its current delegate.
     function _resolve(address mirror) private view returns (address) {
+        if (block.chainid == 57073) {
+            if (
+                mirror == INK_TERMINALS
+                    && mirror.codehash == 0x99e4d8f24764f120a6ffda5d647c83483981c798dc0957effc6bd7c3193ee0e1
+                    && INK.codehash == 0xefe0c247483a2d0f88ec86b430821ef0624b3ec6d6e4f4665f71e80eda7d3559
+            ) return INK;
+            return address(0);
+        }
         if (block.chainid != 4663) return address(0);
         if (
             mirror == ORIGINAL_MIRROR
@@ -67,29 +90,52 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     }
 
     function _observe(address base, address mirror, uint256 id) internal view returns (uint8) {
-        if (id == 0 || id > MAX_ID) return UNKNOWN;
         if (_word(base, abi.encodeCall(IQuotronsBase.mirror, ())) != uint160(mirror)) return UNKNOWN;
-        if (_word(mirror, abi.encodeCall(IQuotronsMirror.base, ())) != uint160(base)) return UNKNOWN;
-        if (_word(base, abi.encodeCall(IQuotronsBase.UNIT, ())) != UNIT) return UNKNOWN;
-
-        // An unused or dissolved ID has the same false mapping default as a dark Terminal.
-        uint256 owner = _word(base, abi.encodeCall(IQuotronsBase.ownerOfId, (id)));
-        if (owner == 0 || owner > type(uint160).max) return UNKNOWN;
-        if (_word(mirror, abi.encodeCall(IQuotronsMirror.ownerOf, (id))) != owner) return UNKNOWN;
-
+        address holder = _liveOwner(base, mirror, id);
+        if (holder == address(0)) return UNKNOWN;
         uint256 flag = _word(base, abi.encodeCall(IQuotronsBase.isHardwired, (id)));
         if (flag == 1) return PERMANENT;
-        if (flag != 0) return UNKNOWN;
-
-        // On these deployments a dark Terminal belongs to a participating holder.
-        // Check consistency only after the per-ID evidence. Balance alone proves no link.
-        // The owner word passed the uint160 upper bound above.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        address holder = address(uint160(owner));
-        if (_word(base, abi.encodeCall(IQuotronsBase.erc721TransferExempt, (holder))) != 0) return UNKNOWN;
-        uint256 balance = _word(base, abi.encodeCall(IQuotronsBase.balanceOf, (holder)));
-        if (balance < UNIT || balance > MAX_ID * UNIT) return UNKNOWN;
+        if (flag != 0 || _liquidUnits(base, holder) == 0) return UNKNOWN;
         return LINKED;
+    }
+
+    // Ink stores dark owners on the token and hardwired owners on Terminals.
+    // Exactly one record must match the live owner, even across a hardwire.
+    function _observeInk(address base, address mirror, uint256 id) internal view returns (uint8) {
+        if (_word(base, abi.encodeCall(IInkQuotrons.terminals, ())) != uint160(mirror)) return UNKNOWN;
+        address holder = _liveOwner(base, mirror, id);
+        if (holder == address(0)) return UNKNOWN;
+        if (_word(base, abi.encodeCall(IInkQuotrons.isIdAvailable, (id))) != 0) return UNKNOWN;
+
+        uint256 flag = _word(base, abi.encodeCall(IQuotronsBase.isHardwired, (id)));
+        uint256 dark = _word(base, abi.encodeCall(IInkQuotrons.darkOwnerOf, (id)));
+        uint256 wired = _word(mirror, abi.encodeCall(IInkTerminals.hardwiredOwnerOf, (id)));
+        if (flag == 1) return dark == 0 && wired == uint160(holder) ? PERMANENT : UNKNOWN;
+        if (flag != 0 || dark != uint160(holder) || wired != 0) return UNKNOWN;
+
+        uint256 units = _liquidUnits(base, holder);
+        if (units == 0 || _word(base, abi.encodeCall(IInkQuotrons.darkBalanceOf, (holder))) != units) return UNKNOWN;
+        return LINKED;
+    }
+
+    // An unused or dissolved ID has the same false mapping default as a dark Terminal.
+    function _liveOwner(address base, address mirror, uint256 id) private view returns (address) {
+        if (id == 0 || id > MAX_ID) return address(0);
+        if (_word(mirror, abi.encodeCall(IQuotronsMirror.base, ())) != uint160(base)) return address(0);
+        if (_word(base, abi.encodeCall(IQuotronsBase.UNIT, ())) != UNIT) return address(0);
+        uint256 owner = _word(base, abi.encodeCall(IQuotronsBase.ownerOfId, (id)));
+        if (owner == 0 || owner > type(uint160).max) return address(0);
+        if (_word(mirror, abi.encodeCall(IQuotronsMirror.ownerOf, (id))) != owner) return address(0);
+        // The upper bound above rejects dirty address words before narrowing.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return address(uint160(owner));
+    }
+
+    function _liquidUnits(address base, address holder) private view returns (uint256) {
+        if (_word(base, abi.encodeCall(IQuotronsBase.erc721TransferExempt, (holder))) != 0) return 0;
+        uint256 balance = _word(base, abi.encodeCall(IQuotronsBase.balanceOf, (holder)));
+        if (balance > MAX_ID * UNIT) return 0;
+        return balance / UNIT;
     }
 
     // Every accepted field has a strict upper bound below uint256.max.
