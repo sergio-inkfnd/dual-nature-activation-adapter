@@ -94,6 +94,25 @@ contract InkForkTest {
         require(TOKEN.totalHardwired() == total + 1);
     }
 
+    function testSameSellerCannotFillLinkedOrderAfterHardwire() public {
+        _at(65225661);
+        _check(1343, 0);
+        address seller = NFT.ownerOf(1343);
+        require(_matches1343(seller, 0), "initial listing");
+        require(!_matches1343(address(0xBAD), 0), "wrong seller");
+        _at(65225662);
+        _check(1343, 2);
+        require(NFT.ownerOf(1343) == seller, "owner changed");
+        require(!_matches1343(seller, 0), "stale linked listing");
+        require(_matches1343(seller, 2), "new permanent listing");
+    }
+
+    function _matches1343(address seller, uint8 state) private view returns (bool) {
+        return ActivationReader.matchesSellerAndState(
+            address(adapter), address(NFT), 1343, address(TOKEN), 1e18, seller, state
+        );
+    }
+
     function testBothReviewedImplementations() public {
         _at(61539959);
         require(vm.load(address(NFT), SLOT) == bytes32(uint256(uint160(INITIAL))));

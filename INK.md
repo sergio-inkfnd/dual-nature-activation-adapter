@@ -43,6 +43,8 @@ Any conflict, unexpected failure or malformed required response yields Unknown. 
 | Total supply in QUOTRON | 899 | 898 |
 | Total hardwired Terminals | 3,545 | 3,546 |
 
+The [seller regression test](fork/InkFork.t.sol) checks the same owner's Linked order at both blocks. After the hardwire the seller still matches, but the Linked order fails the state check. A fresh order for Permanent matches. The test also runs the separate implementation check at each block.
+
 ## Verifying the Terminals implementation
 
 The token is a fixed contract. Terminals is an upgradeable proxy. [Transaction `0xb039ef68da3fd9bc1c340db6929273f59d50f6d2a21c18cccf0d959cbd9d4cb3`](https://explorer.inkonchain.com/tx/0xb039ef68da3fd9bc1c340db6929273f59d50f6d2a21c18cccf0d959cbd9d4cb3) changed the implementation at block 61539960. The proxy address and bytecode stayed the same. The tests read #3 as Linked and #3763 as Permanent at both 61539959 and 61539960.

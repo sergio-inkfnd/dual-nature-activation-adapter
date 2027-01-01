@@ -49,7 +49,7 @@ The fork test checks the ID, ownership, state and exact changes in balance, supp
 | 34691528 | [TerminalMaterialized](https://robinhoodchain.blockscout.com/tx/0xa17d138b97f9dab1003cca03dc6e0db15a81092d4ed1aa2cd51a44fd0a84ff8d) | Linked, different owner |
 | 34707325 | [Hardwired](https://robinhoodchain.blockscout.com/tx/0xe05c4b7cec6ec1407b38ef848bdff35ab74adb7618b29e571f9265025c0f3767) | Permanent |
 
-The middle two rows show why caching a previous result by token ID is unsafe. Even the combination of collection, token ID and state can recur in another lifetime.
+The [seller regression test](fork/QuotronsFork.t.sol) fixes the seller at block 34691231. At 34691528 the ID is Linked again, but the original seller fails the ownership check. The new owner matches a fresh Linked order until the hardwire at 34707325. A match on both fields still cannot identify a specific issuance if the same owner gets the ID back.
 
 ## Deployment identities
 

@@ -86,19 +86,38 @@ contract QuotronsForkTest {
         require(base.totalHardwired() == 1, "hardwire count");
     }
 
+    function _at3837(uint256 number, uint8 state) private returns (address) {
+        _at(number);
+        _check(MIRROR, ORIGINAL, 3837, state);
+        return IQuotronsBase(ORIGINAL).ownerOfId(3837);
+    }
+
+    function _matches3837(address seller, uint8 state) private view returns (bool) {
+        return ActivationReader.matchesSellerAndState(address(adapter), MIRROR, 3837, ORIGINAL, 1e18, seller, state);
+    }
+
     function testDissolutionRedrawAndHardwire() public {
-        _at(34691231);
-        _check(MIRROR, ORIGINAL, 3837, 0);
-        address first = IQuotronsBase(ORIGINAL).ownerOfId(3837);
-        _at(34691345);
-        _check(MIRROR, ORIGINAL, 3837, 254);
-        require(IQuotronsBase(ORIGINAL).ownerOfId(3837) == address(0), "not dissolved");
+        address first = _at3837(34691231, 0);
+        require(_at3837(34691345, 254) == address(0), "not dissolved");
         require(!IQuotronsBase(ORIGINAL).isHardwired(3837), "unexpected flag");
-        _at(34691528);
-        _check(MIRROR, ORIGINAL, 3837, 0);
-        require(IQuotronsBase(ORIGINAL).ownerOfId(3837) != first, "expected different holder");
-        _at(34707325);
-        _check(MIRROR, ORIGINAL, 3837, 2);
+        require(_at3837(34691528, 0) != first, "expected different holder");
+        _at3837(34707325, 2);
+    }
+
+    function testReissuedLinkedIdRejectsOriginalSeller() public {
+        address first = _at3837(34691231, 0);
+        require(_matches3837(first, 0), "initial listing");
+        _at3837(34691345, 254);
+        require(!_matches3837(first, 0), "missing ID matched");
+
+        // The ID and state match the old listing again, but the seller changed.
+        address second = _at3837(34691528, 0);
+        require(second != first && !_matches3837(first, 0), "stale seller matched");
+        require(_matches3837(second, 0), "new seller rejected");
+
+        require(_at3837(34707325, 2) == second, "seller changed during hardwire");
+        require(!_matches3837(second, 0), "stale state matched");
+        require(_matches3837(second, 2), "permanent state rejected");
     }
 
     function testFalseFlagIsInsufficient() public {

@@ -23,6 +23,20 @@ function readActivation(address mirror, uint256 tokenId)
 
 For a live state, `unit` is the pair’s fixed conversion size. **A permanent NFT has zero redeemable tokens even when the unit is positive.** Quotrons supports permanent activation only. It never produces code 1.
 
+### Checking a listing
+
+As [Zealynx pointed out](https://ethereum-magicians.org/t/activation-for-dual-nature-token-pairs/31059/10), #3837 was Linked both before and after reissue. A marketplace checking only the ID and state would miss the change of owner.
+
+The [example reader](src/ActivationReader.sol) now checks the expected seller and state together. Take both from the authorized order. Use the same seller as the transfer source, with no intervening action that could change either condition.
+
+```solidity
+require(ActivationReader.matchesSellerAndState(
+    adapter, mirror, tokenId, expectedBase, expectedUnit, expectedSeller, expectedState
+));
+```
+
+This check cannot distinguish a reissue to the same owner in the same state. If the buyer requires a specific issuance, verify that separately or reject the sale. See the [settlement rules](SPEC.md#checking-the-seller-at-settlement) and [local payment and transfer tests](test/SellerSettlement.t.sol). The public adapter interface is unchanged.
+
 ### Quotrons on Ink
 
 On Ink, the token records linked Terminals and the upgradeable Terminals contract records permanent ones. The [Ink fork tests](fork/InkFork.t.sol) follow **#1343** through a hardwire. The owner kept the same NFT, its ownership record moved to Terminals and one QUOTRON burned.
@@ -58,7 +72,8 @@ The [archive tests](fork/QuotronsFork.t.sol) evaluate the adapter locally agains
 | [Companion specification](SPEC.md) | Required behavior, discovery, failure handling and limits |
 | [Solidity interface](src/IDualNatureActivationAdapter.sol) · [JSON ABI](abi/IDualNatureActivationAdapter.json) | The external API and ERC-165 identifier |
 | [Quotrons reference adapter](src/QuotronsActivationAdapter.sol) | Deployment selection, ownership and hardwire checks |
-| [Example consumer](src/ActivationReader.sol) | Exact response validation against independently expected values |
+| [Example consumer](src/ActivationReader.sol) | Verify the seller, state and denomination against the expected terms |
+| [Seller checks](test/SellerCheck.t.sol) · [Settlement tests](test/SellerSettlement.t.sol) | Malformed owner responses, stale listings and atomic payment and delivery |
 | [Adapter tests](test/QuotronsActivationAdapter.t.sol) · [Reader tests](test/ActivationReader.t.sol) | Synthetic data, ID boundaries, malformed responses and fuzz tests |
 | [Ink fixtures](test/InkObservation.t.sol) · [Ink forks](fork/InkFork.t.sol) | Split ownership, pooled IDs, hardwiring and proxy upgrades across five historical blocks |
 | [Robinhood Chain forks](fork/QuotronsFork.t.sol) | Two deployments and seven historical blocks |
@@ -96,6 +111,6 @@ The fork tests run in a local EVM and broadcast nothing. Each network needs an a
 | Ink (57073) | `https://rpc-gel.inkonchain.com` | `INK_RPC_URL` | `--match-contract InkForkTest` |
 | Robinhood Chain (4663) | `https://robinhood.drpc.org` | `ROBINHOOD_RPC_URL` | `--match-contract QuotronsForkTest` |
 
-**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 44 local tests, 8 Ink fork tests and 8 Robinhood Chain fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
+**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 56 local tests, 9 Ink fork tests and 9 Robinhood Chain fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
 
 This is an independent discussion draft alongside [ethereum/ERCs#2459](https://github.com/ethereum/ERCs/pull/2459). It introduces no registry or changes to the core proposal. The sample adapter is undeployed and unaudited.

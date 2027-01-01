@@ -53,7 +53,19 @@ Unsupported deployments or IDs, unverified pair identity, contradictory evidence
 4. Both Missing and Unknown MUST block any trade or other operation that depends on a live activation state, even if the requested code equals the returned code. For Missing, a wallet MAY show absence at the queried block and MUST NOT assume permanent retirement. For Unknown, a consumer MUST NOT infer backing, permanence, absence or redeemability.
 5. A consumer MUST keep the adapter result distinct from native mirror support. It MUST NOT silently substitute a legacy read after a failed native check in a transaction requiring native guarantees.
 
-[ActivationReader.sol](src/ActivationReader.sol) demonstrates steps 2 through 4 after adapter selection and discovery. Its `matches` helper checks equality only for live codes. The reader copies at most 96 bytes and budgets 150,000 gas per read. That budget is a local choice. A caller must reserve gas to handle a failed read.
+[ActivationReader.sol](src/ActivationReader.sol) demonstrates steps 2 through 4 after adapter selection and discovery. Its `matches` helper checks only the live state. It cannot validate a listing by itself.
+
+### Checking the seller at settlement
+
+For a sale tied to a specific seller and activation state, the marketplace MUST bind the expected seller, chain, mirror, token ID and state to the authorized order terms. Here the seller is the address the NFT must transfer from. The operator executing the transfer may be different. Reading the current owner and substituting it as the expected seller would defeat this check.
+
+1. Verify the order and its authorization. Resolve the reviewed adapter, base and unit for the specified chain and mirror independently.
+2. At settlement, require both the expected live state and a successful [ERC-721](https://eips.ethereum.org/EIPS/eip-721) `ownerOf(tokenId)` response equal to the expected nonzero seller. The response MUST be one canonical address word. A failed or malformed response, an owner mismatch, a state mismatch, Missing or Unknown MUST stop the fill.
+3. Use the same expected seller as `from`. Enforce the conditions at the ownership change and settle payment atomically. If any intervening action can invalidate either check, the marketplace MUST revalidate at the ownership change or decline the fill. A failed transfer or payment MUST revert the entire fill. Never retry with a substituted seller or without the checks.
+
+The example reader's `matchesSellerAndState` checks the live state and seller for the same mirror and ID. It bounds each response, allowing up to 96 bytes and 150,000 gas for the adapter and 32 bytes and 50,000 gas for the owner lookup. These limits are local choices. The caller must reserve enough gas to handle failure. The helper does not authenticate orders, authorize transfers or prove delivery.
+
+The [settlement fixture](test/SellerSettlement.t.sol) uses fixed terms to isolate the check. It covers a replacement holder who also approves the marketplace, a state change with the same holder, revoked approval and payment failure.
 
 ## Rationale
 
@@ -65,7 +77,7 @@ The ABI and ERC-165 identifier are unchanged. Earlier consumers that treated res
 
 A known observation describes the current association. It does not confer [ERC-7631](https://eips.ethereum.org/EIPS/eip-7631) compliance, certify solvency, authorize a transfer or promise that a given recipient will receive the NFT. Existing approval, pause, custody and migration rules still apply.
 
-A marketplace that promises a state at delivery must enforce the buyer’s terms at the ownership change, atomically with payment. A displayed observation cannot do that. If the legacy transfer rules prevent verification, the marketplace must decline that protected fill. A matching state cannot identify a previous lifetime of a recycled ID.
+An ID may be reissued to the same seller in the same state. When the order requires a particular issuance, the marketplace MUST also verify an authenticated identifier for that issuance and decline the fill if it cannot do so. A marketplace MUST also decline a protected sale if the legacy transfer rules can dissolve the NFT instead of delivering it and delivery cannot be guaranteed.
 
 Treat adapter choice as a trust decision. A dishonest adapter can return a valid-looking tuple. Pin the chain and reviewed source identities. For a proxy, a stable proxy code hash alone cannot establish the current implementation. Reassess changed dependencies before relying on a known state.
 
