@@ -16,20 +16,20 @@ Change the ID after `'run(uint256)'` to reproduce each row. The [snapshot block]
 | ---: | --- | --- | ---: |
 | 3 | The token records a dark owner with a whole liquid unit. | Linked (0) | 1000000000000000000 |
 | 3763 | Terminals records a hardwired owner. | Permanent (2) | 1000000000000000000 |
-| 51 | The ID is available for reuse and has no owner. | Unknown (255) | 0 |
+| 51 | The ID is available for reuse and has no owner. | Missing (254) | 0 |
 
-Both known results include the token address below. The unit describes the pair’s conversion size. A permanent Terminal has no redemption right. Unknown returns a zero address and zero unit. If the RPC request fails, discard the result.
+Both live results include the token address below. The unit describes the pair’s conversion size. A permanent Terminal has no redemption right. Missing and Unknown both return a zero address and zero unit. If the RPC request fails, discard the result and treat the state as Unknown.
 
 ## How the adapter checks ownership
 
 The Ink token calls a linked Terminal **dark**. Hardwiring burns one unit and moves the ownership record from the token to the Terminals contract.
 
 1. Check the chain, exact collection address, token and proxy bytecode, reciprocal `token.terminals()` and `terminals.base()` links, `UNIT() == 1e18` and an ID from 1 through 4444.
-2. Require the same nonzero owner from `token.ownerOfId(id)` and `terminals.ownerOf(id)`. Reject IDs in the available pool. The public owner getters consult each other’s records, so agreement alone is insufficient.
+2. For **Missing**, require a successful zero `token.ownerOfId(id)`, a true `token.isIdAvailable(id)`, a false `token.isHardwired(id)` and zero values for both `darkOwnerOf` and `hardwiredOwnerOf`. The proxy’s `ownerOf(id)` must also revert with the exact encoded `Error("unminted")`. For either live result below, require the same nonzero owner from both public getters and a false availability flag.
 3. For **Linked**, require a false `token.isHardwired(id)`, a matching `token.darkOwnerOf(id)` and a zero `terminals.hardwiredOwnerOf(id)`. The owner must be nonexempt. The balance must be between 1 and 4,444 QUOTRON and `darkBalanceOf(owner)` must equal the whole units in that balance.
 4. For **Permanent**, require a true `token.isHardwired(id)`, a zero dark owner and a matching hardwired owner. The owner may have no liquid balance.
 
-Any conflict, failed getter or malformed required response yields Unknown. The [fixture tests](test/InkObservation.t.sol) vary both owner records independently while holding the two public owner responses constant.
+Any conflict, unexpected failure or malformed required response yields Unknown. The [fixture tests](test/InkObservation.t.sol) vary both owner records independently. The [fork tests](fork/InkFork.t.sol) show that even when #51 appears absent, an unrecognized implementation makes the checked reader return Unknown.
 
 ## A hardwire on Ink
 

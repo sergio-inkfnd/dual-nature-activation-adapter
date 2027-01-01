@@ -9,8 +9,8 @@ On Robinhood Chain at block **150815181**, the original Quotrons base answered `
 | Terminal | Original mirror | Successor mirror |
 | ---: | --- | --- |
 | 1 | Linked | Permanent |
-| 3 | Linked | Unknown, no owner |
-| 19 | Unknown, no owner | Linked |
+| 3 | Linked | Missing |
+| 19 | Missing | Linked |
 | 3763 | Permanent | Permanent |
 
 Both contracts use one QUOTRON per Terminal, expressed as `1000000000000000000` base subunits. The successor was paused at this block. A linked observation still describes its recorded association. An application must check transfer restrictions separately.
@@ -19,11 +19,11 @@ Both contracts use one QUOTRON per Terminal, expressed as `1000000000000000000` 
 
 1. Match chain ID `4663`, the requested mirror, and the runtime code hashes of that mirror and its corresponding base. Unsupported deployments return Unknown. These constants select the code whose semantics were reviewed.
 2. Require an ID from 1 through 4444, reciprocal `base.mirror()` and `mirror.base()` links, and `base.UNIT() == 1e18`.
-3. Require a nonzero `base.ownerOfId(id)` matching `mirror.ownerOf(id)`. The mirror delegates to the base, so both reads share a single source of truth.
+3. For **Missing**, require a successful zero `base.ownerOfId(id)`, a false `base.isHardwired(id)` and the exact `Error("unminted")` revert from `mirror.ownerOf(id)`. For live IDs the owner getters must agree on a nonzero address. The successor also requires `isIdAvailable(id)` to be true for Missing and false for live IDs. The original has no per-ID pool getter.
 4. If `base.isHardwired(id)` is exactly true, return Permanent. A hardwired Terminal remains permanent when transferred or when the owner has no liquid tokens.
 5. Only for a canonical false flag, require a nonexempt owner and a liquid balance between one unit and the original supply bound of 4,444 units. Return Linked. These checks corroborate the per-ID flag under the verified accounting rules. They cannot establish a link in an arbitrary collection.
 
-The reference uses `STATICCALL` with a 30,000 gas limit per getter, copies one word and requires exactly 32 bytes. It validates full address words, booleans and numeric bounds. Every failed required read produces `(255, address(0), 0)`. The contract performs no writes and has no administrator.
+The reference uses `STATICCALL` with a 30,000 gas limit per getter. A successful getter must return exactly 32 bytes. The mirror absence check compares the full 100-byte revert and rejects extra or missing bytes. Unexpected failures, conflicts and malformed replies yield `(255, address(0), 0)`. The contract performs no writes and has no administrator.
 
 ## Historical evidence
 
@@ -45,7 +45,7 @@ The fork test checks the ID, ownership, state and exact changes in balance, supp
 | Block | Event | Observation |
 | ---: | --- | --- |
 | 34691231 | [TerminalMaterialized](https://robinhoodchain.blockscout.com/tx/0x0ce44383bd2b337856c27f148576fd0f514bb69f741be508e030454c082fe6e2) | Linked |
-| 34691345 | [TerminalDissolved](https://robinhoodchain.blockscout.com/tx/0x691ed7bc39971b333ff07dec6a8390bc0493f7ffbb2f058ab20c63ec5e91b1c5) | Unknown |
+| 34691345 | [TerminalDissolved](https://robinhoodchain.blockscout.com/tx/0x691ed7bc39971b333ff07dec6a8390bc0493f7ffbb2f058ab20c63ec5e91b1c5) | Missing (254) |
 | 34691528 | [TerminalMaterialized](https://robinhoodchain.blockscout.com/tx/0xa17d138b97f9dab1003cca03dc6e0db15a81092d4ed1aa2cd51a44fd0a84ff8d) | Linked, different owner |
 | 34707325 | [Hardwired](https://robinhoodchain.blockscout.com/tx/0xe05c4b7cec6ec1407b38ef848bdff35ab74adb7618b29e571f9265025c0f3767) | Permanent |
 

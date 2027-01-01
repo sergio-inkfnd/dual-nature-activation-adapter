@@ -52,6 +52,54 @@ contract ActivationReaderTest {
         require(_read() == 255);
     }
 
+    function testMissingRequiresZeroBaseAndUnitAndValidConfiguration() public {
+        source.configure(abi.encode(254, address(0), 0), false);
+        require(_read() == 254);
+        require(ActivationReader.read(address(source), MIRROR, 3763, address(0), UNIT) == 255);
+        require(ActivationReader.read(address(source), MIRROR, 3763, BASE, 0) == 255);
+        source.configure(abi.encode(254, BASE, 0), false);
+        require(_read() == 255);
+        source.configure(abi.encode(254, address(0), UNIT), false);
+        require(_read() == 255);
+        source.configure(abi.encode(254, BASE, UNIT), false);
+        require(_read() == 255);
+        source.configure(abi.encode(254, uint256(1) << 160, 0), false);
+        require(_read() == 255);
+    }
+
+    function testMissingRequiresExactSuccessfulResponse() public {
+        bytes memory missing = abi.encode(254, address(0), 0);
+        source.configure(missing, true);
+        require(_read() == 255);
+        source.configure(abi.encode(254, address(0)), false);
+        require(_read() == 255);
+        source.configure(bytes.concat(missing, hex"00"), false);
+        require(_read() == 255);
+    }
+
+    function testReservedCodesCannotReportALiveOrMissingId() public {
+        for (uint256 code = 3; code < 254; ++code) {
+            source.configure(abi.encode(code, BASE, UNIT), false);
+            require(_read() == 255);
+        }
+        for (uint256 code = 3; code < 254; ++code) {
+            source.configure(abi.encode(code, address(0), 0), false);
+            require(_read() == 255);
+        }
+    }
+
+    function testOnlyMatchingLiveStatesSatisfyAStateCondition() public pure {
+        for (uint8 state = 0; state <= 2; ++state) {
+            require(ActivationReader.matches(state, state));
+            require(!ActivationReader.matches(state, (state + 1) % 3));
+            require(!ActivationReader.matches(254, state) && !ActivationReader.matches(state, 254));
+            require(!ActivationReader.matches(255, state) && !ActivationReader.matches(state, 255));
+        }
+        require(!ActivationReader.matches(254, 254));
+        require(!ActivationReader.matches(255, 255));
+        require(!ActivationReader.matches(3, 3));
+    }
+
     function testWrongPairOrUnitIsUnknown() public {
         source.configure(abi.encode(0, address(1), UNIT), false);
         require(_read() == 255);
@@ -89,6 +137,8 @@ contract ActivationReaderTest {
     function testFuzzRejectsDirtyStateWord(uint248 highBits) public {
         uint256 dirty = (uint256(highBits) | 1) << 8;
         source.configure(abi.encode(dirty | 1, BASE, UNIT), false);
+        require(_read() == 255);
+        source.configure(abi.encode(dirty | 254, address(0), 0), false);
         require(_read() == 255);
     }
 }

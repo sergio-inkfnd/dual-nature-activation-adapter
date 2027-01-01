@@ -17,11 +17,14 @@ interface IQuotronsMirror {
     function ownerOf(uint256 id) external view returns (address);
 }
 
-interface IInkQuotrons {
+interface IQuotronsPool {
+    function isIdAvailable(uint256 id) external view returns (bool);
+}
+
+interface IInkQuotrons is IQuotronsPool {
     function terminals() external view returns (address);
     function darkOwnerOf(uint256 id) external view returns (address);
     function darkBalanceOf(address account) external view returns (uint256);
-    function isIdAvailable(uint256 id) external view returns (bool);
 }
 
 interface IInkTerminals {
@@ -35,6 +38,7 @@ interface IInkTerminals {
 contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     uint8 internal constant LINKED = 0;
     uint8 internal constant PERMANENT = 2;
+    uint8 internal constant MISSING = 254;
     uint8 internal constant UNKNOWN = 255;
     uint256 internal constant UNIT = 1e18;
     uint256 internal constant MAX_ID = 4444;
@@ -60,7 +64,7 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
         base = _resolve(mirror);
         if (base == address(0)) return (UNKNOWN, address(0), 0);
         state = base == INK ? _observeInk(base, mirror, tokenId) : _observe(base, mirror, tokenId);
-        if (state == UNKNOWN) return (UNKNOWN, address(0), 0);
+        if (state == MISSING || state == UNKNOWN) return (state, address(0), 0);
         return (state, base, UNIT);
     }
 
@@ -91,9 +95,10 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
 
     function _observe(address base, address mirror, uint256 id) internal view returns (uint8) {
         if (_word(base, abi.encodeCall(IQuotronsBase.mirror, ())) != uint160(mirror)) return UNKNOWN;
-        address holder = _liveOwner(base, mirror, id);
-        if (holder == address(0)) return UNKNOWN;
+        (bool valid, address holder) = _ownerRecord(base, mirror, id, base == SUCCESSOR);
+        if (!valid) return UNKNOWN;
         uint256 flag = _word(base, abi.encodeCall(IQuotronsBase.isHardwired, (id)));
+        if (holder == address(0)) return flag == 0 ? MISSING : UNKNOWN;
         if (flag == 1) return PERMANENT;
         if (flag != 0 || _liquidUnits(base, holder) == 0) return UNKNOWN;
         return LINKED;
@@ -103,13 +108,13 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
     // Exactly one record must match the live owner, even across a hardwire.
     function _observeInk(address base, address mirror, uint256 id) internal view returns (uint8) {
         if (_word(base, abi.encodeCall(IInkQuotrons.terminals, ())) != uint160(mirror)) return UNKNOWN;
-        address holder = _liveOwner(base, mirror, id);
-        if (holder == address(0)) return UNKNOWN;
-        if (_word(base, abi.encodeCall(IInkQuotrons.isIdAvailable, (id))) != 0) return UNKNOWN;
+        (bool valid, address holder) = _ownerRecord(base, mirror, id, true);
+        if (!valid) return UNKNOWN;
 
         uint256 flag = _word(base, abi.encodeCall(IQuotronsBase.isHardwired, (id)));
         uint256 dark = _word(base, abi.encodeCall(IInkQuotrons.darkOwnerOf, (id)));
         uint256 wired = _word(mirror, abi.encodeCall(IInkTerminals.hardwiredOwnerOf, (id)));
+        if (holder == address(0)) return flag == 0 && dark == 0 && wired == 0 ? MISSING : UNKNOWN;
         if (flag == 1) return dark == 0 && wired == uint160(holder) ? PERMANENT : UNKNOWN;
         if (flag != 0 || dark != uint160(holder) || wired != 0) return UNKNOWN;
 
@@ -118,17 +123,40 @@ contract QuotronsActivationAdapter is IDualNatureActivationAdapter {
         return LINKED;
     }
 
-    // An unused or dissolved ID has the same false mapping default as a dark Terminal.
-    function _liveOwner(address base, address mirror, uint256 id) private view returns (address) {
-        if (id == 0 || id > MAX_ID) return address(0);
-        if (_word(mirror, abi.encodeCall(IQuotronsMirror.base, ())) != uint160(base)) return address(0);
-        if (_word(base, abi.encodeCall(IQuotronsBase.UNIT, ())) != UNIT) return address(0);
+    // A successful zero owner read is distinct from a failed read. The original
+    // Robinhood pair has no per-ID pool getter. Both later deployments do.
+    function _ownerRecord(address base, address mirror, uint256 id, bool checkPool)
+        private
+        view
+        returns (bool valid, address holder)
+    {
+        if (id == 0 || id > MAX_ID) return (false, address(0));
+        if (_word(mirror, abi.encodeCall(IQuotronsMirror.base, ())) != uint160(base)) return (false, address(0));
+        if (_word(base, abi.encodeCall(IQuotronsBase.UNIT, ())) != UNIT) return (false, address(0));
         uint256 owner = _word(base, abi.encodeCall(IQuotronsBase.ownerOfId, (id)));
-        if (owner == 0 || owner > type(uint160).max) return address(0);
-        if (_word(mirror, abi.encodeCall(IQuotronsMirror.ownerOf, (id))) != owner) return address(0);
+        if (owner > type(uint160).max) return (false, address(0));
+        if (checkPool && _word(base, abi.encodeCall(IQuotronsPool.isIdAvailable, (id))) != (owner == 0 ? 1 : 0)) {
+            return (false, address(0));
+        }
+        bytes memory input = abi.encodeCall(IQuotronsMirror.ownerOf, (id));
+        if (owner == 0) return (_confirmsUnminted(mirror, input), address(0));
+        if (_word(mirror, input) != owner) return (false, address(0));
         // The upper bound above rejects dirty address words before narrowing.
         // forge-lint: disable-next-line(unsafe-typecast)
-        return address(uint160(owner));
+        return (true, address(uint160(owner)));
+    }
+
+    // Only these pinned mirrors signal absence with Error("unminted"). Require
+    // the entire revert, including its length. A generic revert proves nothing.
+    function _confirmsUnminted(address mirror, bytes memory input) private view returns (bool) {
+        bytes memory expected = abi.encodeWithSignature("Error(string)", "unminted");
+        bytes memory result = new bytes(expected.length);
+        bool reverted;
+        assembly ("memory-safe") {
+            let ok := staticcall(30000, mirror, add(input, 32), mload(input), add(result, 32), mload(result))
+            reverted := and(iszero(ok), eq(returndatasize(), mload(result)))
+        }
+        return reverted && keccak256(result) == keccak256(expected);
     }
 
     function _liquidUnits(address base, address holder) private view returns (uint256) {

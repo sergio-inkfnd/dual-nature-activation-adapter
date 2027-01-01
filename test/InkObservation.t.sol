@@ -52,6 +52,51 @@ contract InkObservationTest {
         require(harness.observe(TOKEN, TERMINALS, ID) == state, "wrong Ink observation");
     }
 
+    function _pooled() private {
+        vm.mockCall(TOKEN, abi.encodeWithSignature("ownerOfId(uint256)", ID), abi.encode(address(0)));
+        vm.mockCallRevert(
+            TERMINALS,
+            abi.encodeWithSignature("ownerOf(uint256)", ID),
+            abi.encodeWithSignature("Error(string)", "unminted")
+        );
+        vm.mockCall(TOKEN, abi.encodeWithSignature("isIdAvailable(uint256)", ID), abi.encode(true));
+        _records(false, address(0), address(0));
+    }
+
+    function testMissingRequiresBothRecordsEmptyAndFalseFlag() public {
+        _pooled();
+        _expect(254);
+        _records(false, HOLDER, address(0));
+        _expect(255);
+        _records(false, address(0), HOLDER);
+        _expect(255);
+        _records(true, address(0), address(0));
+        _expect(255);
+    }
+
+    function testMissingRequiresSuccessfulPoolRead() public {
+        _pooled();
+        bytes memory input = abi.encodeWithSignature("isIdAvailable(uint256)", ID);
+        vm.mockCall(TOKEN, input, abi.encode(false));
+        _expect(255);
+        vm.mockCall(TOKEN, input, abi.encode(2));
+        _expect(255);
+        vm.mockCallRevert(TOKEN, input, abi.encode(true));
+        _expect(255);
+    }
+
+    function testUnavailableOwnerEvidenceIsUnknownEvenWhenPooled() public {
+        _pooled();
+        vm.mockCallRevert(TERMINALS, abi.encodeWithSignature("hardwiredOwnerOf(uint256)", ID), abi.encode(address(0)));
+        _expect(255);
+        _pooled();
+        vm.mockCall(TOKEN, abi.encodeWithSignature("darkOwnerOf(uint256)", ID), "");
+        _expect(255);
+        _pooled();
+        vm.mockCallRevert(TERMINALS, abi.encodeWithSignature("ownerOf(uint256)", ID), "");
+        _expect(255);
+    }
+
     function testOnlyTheFlaggedRecordMayOwnTheTerminal() public {
         // Both public owner getters agree throughout. Only two of these 18 combinations are valid.
         address[3] memory owners = [address(0), HOLDER, OTHER];

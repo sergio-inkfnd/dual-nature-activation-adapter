@@ -29,32 +29,37 @@ The caller supplies the exact ERC-721 collection address and token ID on the cur
 
 ### Observations
 
-`readActivation` MUST be read-only. It MUST use evidence from the state being queried and MUST establish a live ID, its specific relationship to a fungible contract and that pair’s fixed unit before returning a known observation. A known tuple MUST contain a nonzero base address and a positive unit in that base’s smallest denomination.
+`readActivation` MUST be read-only. For codes 0, 1 and 2, the adapter MUST establish a live ID, its relationship to the fungible contract and the pair’s fixed unit at the queried block. These results MUST include a nonzero base address and a positive unit in that base’s smallest denomination.
 
 | State | Meaning at the queried block |
 | --- | --- |
 | `0` Linked | The NFT currently accounts for one liquid unit held by its owner. Counting the NFT again as an extra claim would double-count that unit. |
 | `1` Redeemable | The NFT is outside liquid balance synchronization. Its owner holds the right to burn it to recover exactly one unit. |
 | `2` Permanent | The NFT is outside liquid balance synchronization. No current or future owner can redeem it for the unit. |
-| `255` Unknown | The adapter cannot establish a supported live state. The complete result MUST be `(255, address(0), 0)`. |
+| `254` Missing | The adapter establishes that this collection has no live NFT at this ID at this block. The complete result MUST be `(254, address(0), 0)`. |
+| `255` Unknown | The adapter cannot reliably classify the ID. The complete result MUST be `(255, address(0), 0)`. |
 
-Values 3 through 254 are reserved. A pair with only permanent activation can still have linked NFTs. An adapter MUST NOT infer permanence from the absence of a redemption method alone. Variable or partial rights that cannot be represented exactly MUST return Unknown.
+Values 3 through 253 are reserved. A pair with only permanent activation can still have linked NFTs. An adapter MUST NOT infer permanence from the absence of a redemption method alone. Variable or partial rights that cannot be represented exactly MUST return Unknown.
 
-Missing, burned or dissolved IDs, unsupported collections, unverified pair identity, inconsistent evidence and failed or malformed required reads MUST produce Unknown. An adapter MUST NOT use metadata, cached events, owner balance alone or a default mapping value as sufficient evidence.
+An adapter MUST return Missing only when the verified deployment provides affirmative evidence of current absence for a supported ID. A generic revert, empty response or default mapping value alone cannot establish absence. Missing makes no claim about whether the ID was previously minted, burned or dissolved, or whether it can be issued again.
+
+Unsupported deployments or IDs, unverified pair identity, contradictory evidence and unexpected failures or malformed responses to required reads MUST produce Unknown. A documented, deployment-specific absence signal MAY corroborate a successful absence read. An adapter MUST NOT rely on metadata, cached events or owner balance alone.
 
 ### Consumer behavior
 
 1. Select a reviewed adapter and establish the expected chain, mirror, base and unit independently. Verify adapter support using ERC-165. An interface advertisement identifies the ABI. It cannot establish the truth of a response.
 2. Call `readActivation` for the requested mirror and ID. Use one block for related reads. The canonical ABI result is exactly three 32-byte words.
-3. Treat a failed call, unexpected length, noncanonical encoding, reserved code, zero or unexpected base, or zero or unexpected unit as Unknown. A client MUST NOT use a prefix of a malformed response. An all-zero tuple is invalid even though `0` is a valid state code.
-4. For Unknown, a consumer MUST NOT infer backing, permanence, absence or redeemability. If an operation depends on a known state, it MUST stop when the result is unknown. A wallet MAY check NFT existence separately.
+3. Require a successful, canonical response of exactly 96 bytes. For 0 through 2, require the independently expected nonzero base and unit. Accept Missing only for `(254, address(0), 0)`. Treat everything else as Unknown, including reserved codes, reverted calls and an all-zero tuple. A client MUST NOT use a prefix of a malformed response.
+4. Both Missing and Unknown MUST block any trade or other operation that depends on a live activation state, even if the requested code equals the returned code. For Missing, a wallet MAY show absence at the queried block and MUST NOT assume permanent retirement. For Unknown, a consumer MUST NOT infer backing, permanence, absence or redeemability.
 5. A consumer MUST keep the adapter result distinct from native mirror support. It MUST NOT silently substitute a legacy read after a failed native check in a transaction requiring native guarantees.
 
-[ActivationReader.sol](src/ActivationReader.sol) demonstrates steps 2 and 3 after adapter selection and discovery. It copies at most 96 bytes and budgets 150,000 gas per read. That budget is a local choice. A caller must reserve gas to handle a failed read.
+[ActivationReader.sol](src/ActivationReader.sol) demonstrates steps 2 through 4 after adapter selection and discovery. Its `matches` helper checks equality only for live codes. The reader copies at most 96 bytes and budgets 150,000 gas per read. That budget is a local choice. A caller must reserve gas to handle a failed read.
 
 ## Rationale
 
-The three known codes match the [core draft](https://github.com/ethereum/ERCs/blob/68b160d30e8137c127cb7693fe4beeb0aede81f3/ERCS/erc-9999.md). The adapter uses a different selector and a raw `uint8` so it can represent 255 without extending the native enum. Consumers must validate before casting. A single response ties the classification to its denomination. One unknown code avoids claiming that a failed lookup proves nonexistence.
+The three live codes match the [core draft](https://github.com/ethereum/ERCs/blob/68b160d30e8137c127cb7693fe4beeb0aede81f3/ERCS/erc-9999.md). The companion interface uses `uint8` so it can distinguish current absence from insufficient evidence without extending the native enum. Consumers must validate before casting. As [Zealynx suggested](https://ethereum-magicians.org/t/activation-for-dual-nature-token-pairs/31059/8), a wallet can now explain why a trade is unavailable. [Terminal #3837](QUOTRONS.md) returned after dissolution, so a new lookup is necessary at a later block.
+
+The ABI and ERC-165 identifier are unchanged. Earlier consumers that treated reserved codes as Unknown continue to block a trade on code 254. An earlier adapter returning 255 conveys no evidence of absence.
 
 ## Compatibility and security
 
@@ -68,4 +73,4 @@ The [Quotrons example](src/QuotronsActivationAdapter.sol) recognizes two non-pro
 
 ## Test cases
 
-The [review guide](README.md) links the executable tests. A conforming adapter should exercise known observations for the modes it supports and unknown responses for absent IDs, unsupported deployments and insufficient evidence. This example exercises Redeemable in a synthetic reader test only. None of the three Quotrons pairs grants that right.
+The [review guide](README.md) links the executable tests. Cases include a dissolved and reissued ID, contradictory owner records, unavailable reads, unsupported deployments, malformed Missing results and rejection of both 254 and 255 by a state check. This example exercises Redeemable in a synthetic reader test only. None of the three Quotrons pairs grants that right.

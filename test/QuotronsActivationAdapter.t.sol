@@ -2,7 +2,12 @@
 pragma solidity ^0.8.20;
 
 import {IDualNatureActivationAdapter} from "../src/IDualNatureActivationAdapter.sol";
-import {IQuotronsBase, IQuotronsMirror, QuotronsActivationAdapter} from "../src/QuotronsActivationAdapter.sol";
+import {
+    IQuotronsBase,
+    IQuotronsMirror,
+    IQuotronsPool,
+    QuotronsActivationAdapter
+} from "../src/QuotronsActivationAdapter.sol";
 
 interface MockVM {
     function mockCall(address callee, bytes calldata data, bytes calldata retdata) external;
@@ -44,6 +49,13 @@ contract QuotronsActivationTest {
 
     function _flag(uint256 raw) private {
         vm.mockCall(BASE, abi.encodeCall(IQuotronsBase.isHardwired, (ID)), abi.encode(raw));
+    }
+
+    function _absent() private {
+        vm.mockCall(BASE, abi.encodeCall(IQuotronsBase.ownerOfId, (ID)), abi.encode(address(0)));
+        vm.mockCallRevert(
+            MIRROR, abi.encodeCall(IQuotronsMirror.ownerOf, (ID)), abi.encodeWithSignature("Error(string)", "unminted")
+        );
     }
 
     function _balances(bool exempt, uint256 balance) private {
@@ -88,7 +100,7 @@ contract QuotronsActivationTest {
         _expect(2);
     }
 
-    function testNoOwnerOverridesEitherFlag() public {
+    function testTwoZeroOwnerResponsesDoNotProveAbsence() public {
         _owner(address(0));
         _expect(255);
         _flag(1);
@@ -97,10 +109,77 @@ contract QuotronsActivationTest {
 
     function testDissolvedAndRedrawnIdIsReread() public {
         _expect(0);
-        _owner(address(0));
-        _expect(255);
+        _absent();
+        _expect(254);
         _owner(HOLDER);
         _expect(0);
+    }
+
+    function testMissingNeedsExactUnmintedRevert() public {
+        _absent();
+        _expect(254);
+        bytes memory input = abi.encodeCall(IQuotronsMirror.ownerOf, (ID));
+        bytes memory reason = abi.encodeWithSignature("Error(string)", "unminted");
+        vm.mockCall(MIRROR, input, abi.encode(HOLDER));
+        _expect(255);
+        vm.mockCall(MIRROR, input, reason);
+        _expect(255);
+        vm.mockCallRevert(MIRROR, input, "");
+        _expect(255);
+        vm.mockCallRevert(MIRROR, input, abi.encodeWithSignature("Error(string)", "unusable"));
+        _expect(255);
+        vm.mockCallRevert(MIRROR, input, bytes.concat(reason, hex"00"));
+        _expect(255);
+    }
+
+    function testUnmintedAloneDoesNotProveAbsence() public {
+        _absent();
+        bytes memory input = abi.encodeCall(IQuotronsBase.ownerOfId, (ID));
+        vm.mockCall(BASE, input, abi.encode(HOLDER));
+        _expect(255);
+        vm.mockCall(BASE, input, new bytes(31));
+        _expect(255);
+        vm.mockCall(BASE, input, new bytes(33));
+        _expect(255);
+        vm.mockCallRevert(BASE, input, abi.encode(address(0)));
+        _expect(255);
+    }
+
+    function testMissingNeedsFalseFlagAndVerifiedUnit() public {
+        _absent();
+        _flag(1);
+        _expect(255);
+        _flag(2);
+        _expect(255);
+        vm.mockCallRevert(BASE, abi.encodeCall(IQuotronsBase.isHardwired, (ID)), abi.encode(false));
+        _expect(255);
+        _flag(0);
+        _expect(254);
+        vm.mockCall(BASE, abi.encodeCall(IQuotronsBase.UNIT, ()), abi.encode(42));
+        _expect(255);
+    }
+
+    function testSuccessorRequiresPoolAgreementForBothAbsentAndLiveIds() public {
+        address successor = 0x5a86828Efd322bfb16d93cFeD16EE9BC14940D7F;
+        _absent();
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.mirror, ()), abi.encode(MIRROR));
+        vm.mockCall(MIRROR, abi.encodeCall(IQuotronsMirror.base, ()), abi.encode(successor));
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.UNIT, ()), abi.encode(UNIT));
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.ownerOfId, (ID)), abi.encode(address(0)));
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.isHardwired, (ID)), abi.encode(false));
+        bytes memory pool = abi.encodeCall(IQuotronsPool.isIdAvailable, (ID));
+        vm.mockCallRevert(successor, pool, abi.encode(true));
+        require(harness.observe(successor, MIRROR, ID) == 255);
+        vm.mockCall(successor, pool, abi.encode(false));
+        require(harness.observe(successor, MIRROR, ID) == 255);
+        vm.mockCall(successor, pool, abi.encode(true));
+        require(harness.observe(successor, MIRROR, ID) == 254);
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.ownerOfId, (ID)), abi.encode(HOLDER));
+        vm.mockCall(MIRROR, abi.encodeCall(IQuotronsMirror.ownerOf, (ID)), abi.encode(HOLDER));
+        vm.mockCall(successor, abi.encodeCall(IQuotronsBase.isHardwired, (ID)), abi.encode(true));
+        require(harness.observe(successor, MIRROR, ID) == 255);
+        vm.mockCall(successor, pool, abi.encode(false));
+        require(harness.observe(successor, MIRROR, ID) == 2);
     }
 
     function testMissingAndDisagreeingMirrorOwners() public {

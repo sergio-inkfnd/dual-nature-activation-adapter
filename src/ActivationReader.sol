@@ -6,7 +6,14 @@ import {IDualNatureActivationAdapter} from "./IDualNatureActivationAdapter.sol";
 /// @notice Example consumer for an adapter already vetted for this chain and mirror.
 /// @dev Check ERC-165 separately. Source the expected base and unit independently.
 library ActivationReader {
+    uint8 internal constant MISSING = 254;
     uint8 internal constant UNKNOWN = 255;
+
+    /// @notice Only a live state can match a requested activation state.
+    /// @dev A match alone cannot guarantee delivery or authorize settlement.
+    function matches(uint8 observed, uint8 expected) internal pure returns (bool) {
+        return observed <= 2 && observed == expected;
+    }
 
     /// @dev This example budgets 150,000 gas for the adapter. Leave enough gas
     ///      in the caller to handle failure. This limit is local integration policy.
@@ -27,8 +34,10 @@ library ActivationReader {
             ok := staticcall(150000, adapter, add(input, 32), mload(input), words, 96)
             ok := and(ok, eq(returndatasize(), 96))
         }
-        // Compare full words before narrowing. Dirty high bits invalidate the answer.
-        if (!ok || words[0] > 2 || words[1] != uint160(expectedBase) || words[2] != expectedUnit) {
+        if (!ok) return UNKNOWN;
+        // Missing carries no denomination. Compare full words before narrowing.
+        if (words[0] == MISSING) return words[1] == 0 && words[2] == 0 ? MISSING : UNKNOWN;
+        if (words[0] > 2 || words[1] != uint160(expectedBase) || words[2] != expectedUnit) {
             return UNKNOWN;
         }
         return uint8(words[0]);

@@ -56,8 +56,8 @@ contract InkForkTest {
         );
         (uint8 state, address base, uint256 unit) = adapter.readActivation(address(NFT), id);
         require(state == expected, "observation");
-        require(base == (expected == 255 ? address(0) : address(TOKEN)), "base");
-        require(unit == (expected == 255 ? 0 : 1e18), "unit");
+        require(base == (expected >= 254 ? address(0) : address(TOKEN)), "base");
+        require(unit == (expected >= 254 ? 0 : 1e18), "unit");
         (uint8 checkedState, address checkedBase, uint256 checkedUnit) = reader.run(id);
         require(checkedState == state && checkedBase == base && checkedUnit == unit, "checked read");
     }
@@ -68,11 +68,12 @@ contract InkForkTest {
         require(!NFT.supportsInterface(0x357d460c) && !NFT.supportsInterface(0xd6486fa7));
         _check(3, 0);
         _check(3763, 2);
-        _check(51, 255);
+        _check(51, 254);
         require(TOKEN.terminals() == address(NFT) && NFT.base() == address(TOKEN));
         require(!TOKEN.isHardwired(3) && TOKEN.darkOwnerOf(3) == NFT.ownerOf(3));
         require(TOKEN.isHardwired(3763) && NFT.hardwiredOwnerOf(3763) == NFT.ownerOf(3763));
         require(!TOKEN.isHardwired(51) && TOKEN.isIdAvailable(51) && TOKEN.ownerOfId(51) == address(0));
+        require(TOKEN.darkOwnerOf(51) == address(0) && NFT.hardwiredOwnerOf(51) == address(0));
         _check(0, 255);
         _check(4445, 255);
     }
@@ -137,6 +138,18 @@ contract InkForkTest {
         (uint8 raw,,) = adapter.readActivation(address(NFT), 3);
         require(raw == 0, "view is not a slot check");
         (uint8 state, address base, uint256 unit) = reader.run(3);
+        require(state == 255 && base == address(0) && unit == 0);
+    }
+
+    function testUnknownImplementationCannotConfirmMissingToScript() public {
+        _at(SNAPSHOT);
+        _check(51, 254);
+        address unreviewed = address(0xC001);
+        vm.etch(unreviewed, UPGRADED.code);
+        vm.store(address(NFT), SLOT, bytes32(uint256(uint160(unreviewed))));
+        (uint8 raw,,) = adapter.readActivation(address(NFT), 51);
+        require(raw == 254, "expected compatible proxy response");
+        (uint8 state, address base, uint256 unit) = reader.run(51);
         require(state == 255 && base == address(0) && unit == 0);
     }
 

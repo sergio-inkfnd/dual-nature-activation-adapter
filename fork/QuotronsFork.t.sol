@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: CC0-1.0
 pragma solidity ^0.8.20;
 
-import {QuotronsActivationAdapter, IQuotronsBase, IQuotronsMirror} from "../src/QuotronsActivationAdapter.sol";
+import {
+    QuotronsActivationAdapter,
+    IQuotronsBase,
+    IQuotronsMirror,
+    IQuotronsPool
+} from "../src/QuotronsActivationAdapter.sol";
 import {IERC165} from "../src/IDualNatureActivationAdapter.sol";
 import {ActivationReader} from "../src/ActivationReader.sol";
 
@@ -41,8 +46,8 @@ contract QuotronsForkTest {
         require(ActivationReader.read(address(adapter), mirror, id, expectedBase, 1e18) == expected, "reader mismatch");
         (uint8 state, address base, uint256 unit) = adapter.readActivation(mirror, id);
         require(state == expected, "wrong observation");
-        require(base == (expected == 255 ? address(0) : expectedBase), "wrong base");
-        require(unit == (expected == 255 ? 0 : 1e18), "wrong unit");
+        require(base == (expected >= 254 ? address(0) : expectedBase), "wrong base");
+        require(unit == (expected >= 254 ? 0 : 1e18), "wrong unit");
     }
 
     function testSameIdDifferentPairs() public {
@@ -50,8 +55,8 @@ contract QuotronsForkTest {
         _check(MIRROR, ORIGINAL, 1, 0);
         _check(SECOND, SUCCESSOR, 1, 2);
         _check(MIRROR, ORIGINAL, 3, 0);
-        _check(SECOND, SUCCESSOR, 3, 255);
-        _check(MIRROR, ORIGINAL, 19, 255);
+        _check(SECOND, SUCCESSOR, 3, 254);
+        _check(MIRROR, ORIGINAL, 19, 254);
         _check(SECOND, SUCCESSOR, 19, 0);
         _check(MIRROR, ORIGINAL, 3763, 2);
         _check(SECOND, SUCCESSOR, 3763, 2);
@@ -86,7 +91,7 @@ contract QuotronsForkTest {
         _check(MIRROR, ORIGINAL, 3837, 0);
         address first = IQuotronsBase(ORIGINAL).ownerOfId(3837);
         _at(34691345);
-        _check(MIRROR, ORIGINAL, 3837, 255);
+        _check(MIRROR, ORIGINAL, 3837, 254);
         require(IQuotronsBase(ORIGINAL).ownerOfId(3837) == address(0), "not dissolved");
         require(!IQuotronsBase(ORIGINAL).isHardwired(3837), "unexpected flag");
         _at(34691528);
@@ -102,7 +107,17 @@ contract QuotronsForkTest {
         require(!base.isHardwired(1) && !base.isHardwired(19), "expected both flags false");
         require(base.ownerOfId(1) != address(0) && base.ownerOfId(19) == address(0), "liveness");
         _check(MIRROR, ORIGINAL, 1, 0);
-        _check(MIRROR, ORIGINAL, 19, 255);
+        _check(MIRROR, ORIGINAL, 19, 254);
+    }
+
+    function testMissingNeedsARecognizedPairAndAnInRangeId() public {
+        _at(SNAPSHOT);
+        require(IQuotronsPool(SUCCESSOR).isIdAvailable(3));
+        _check(SECOND, SUCCESSOR, 3, 254);
+        _check(SECOND, SUCCESSOR, 0, 255);
+        _check(MIRROR, ORIGINAL, 4445, 255);
+        vm.etch(SECOND, hex"00");
+        _check(SECOND, SUCCESSOR, 3, 255);
     }
 
     function testDiscoveryBelongsToAdapterOnly() public {

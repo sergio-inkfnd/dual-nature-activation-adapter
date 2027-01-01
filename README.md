@@ -1,10 +1,10 @@
 # Reading activation state on legacy dual nature pairs
 
-**Companion interface for review** · Sergio ([@sergio-inkfnd](https://github.com/sergio-inkfnd)) · 31 December 2026
+**Companion interface for review** · Sergio ([@sergio-inkfnd](https://github.com/sergio-inkfnd)) · Updated 1 January 2027
 
 On the original Quotrons deployment, Terminal **#3837** disappeared from one wallet and later reappeared in another. While it was gone, `isHardwired(3837)` still returned `false`. A wallet that equates `false` with a linked token would have displayed backing for an NFT that did not exist.
 
-This draft addresses [Zealynx’s question](https://ethereum-magicians.org/t/activation-for-dual-nature-token-pairs/31059/6) with a read-only adapter. Its single query takes an ERC-721 collection and an ID. It returns the observed state, the fungible contract and the size of one unit. If the evidence is insufficient, the answer is explicitly **Unknown**.
+This read-only adapter takes an ERC-721 collection and an ID. For a live NFT it reports the activation state, fungible contract and size of one unit. Following [Zealynx’s suggestion](https://ethereum-magicians.org/t/activation-for-dual-nature-token-pairs/31059/8), it distinguishes a confirmed missing ID from a lookup that could not establish the state.
 
 ```solidity
 function readActivation(address mirror, uint256 tokenId)
@@ -16,9 +16,12 @@ function readActivation(address mirror, uint256 tokenId)
 | 0 | Linked | One unit is associated with this NFT and already in the liquid balance. |
 | 1 | Redeemable | The current owner has a right to burn this NFT for one unit. |
 | 2 | Permanent | This NFT carries no right to recover the unit. |
-| 255 | Unknown | Activation state unavailable. Suppress token amounts and redemption actions. |
+| 254 | Missing | No NFT exists at this ID at the queried block. It may be issued again. |
+| 255 | Unknown | Activation state unavailable. |
 
-For a known state, `unit` is the pair’s fixed conversion size. **A permanent NFT has zero redeemable tokens even when the unit is positive.** Quotrons supports permanent activation only. It never produces code 1.
+**Both 254 and 255 block state-dependent trades.** Both carry a zero base address and zero unit. Hide token amounts and redemption actions for either result. The [example reader](src/ActivationReader.sol) accepts a state match only for codes 0 through 2.
+
+For a live state, `unit` is the pair’s fixed conversion size. **A permanent NFT has zero redeemable tokens even when the unit is positive.** Quotrons supports permanent activation only. It never produces code 1.
 
 ### Quotrons on Ink
 
@@ -30,21 +33,21 @@ On Ink, the token records linked Terminals and the upgradeable Terminals contrac
 forge script script/ReadInk.s.sol:ReadInk --sig 'run(uint256)' 3 --fork-url https://rpc-gel.inkonchain.com --fork-block-number 65263184
 ```
 
-At this block, #3 is Linked, #3763 is Permanent and #51 is in the available ID pool, so it returns Unknown. [See the deployment addresses, upgrade and hardwire evidence](INK.md).
+At this block, #3 is Linked, #3763 is Permanent and #51 is Missing. Set the ID in the command to `51` to reproduce `(254, address(0), 0)`. [See the deployment addresses, upgrade and hardwire evidence](INK.md).
 
 ### Quotrons on Robinhood Chain
 
 The [archive tests](fork/QuotronsFork.t.sol) evaluate the adapter locally against historical Robinhood Chain state.
 
 - **#3763** stayed with the same owner as the first hardwire reduced both the owner’s token balance and the total supply by one QUOTRON.
-- **#3837** moved through `Linked → Unknown → Linked → Permanent`. It had a different owner after reissue.
+- **#3837** moved through `Linked → Missing → Linked → Permanent`. It had a different owner after reissue.
 - **#1** returned `Linked` on the original mirror and `Permanent` on its successor at the same block. The collection address belongs in every lookup.
 
 [See the block numbers, contracts, transactions and expected results](QUOTRONS.md).
 
 ### Review questions
 
-1. Is a single `Unknown` result enough for wallets, or do they need to distinguish a proven absent ID from unavailable evidence?
+1. What evidence can other legacy pairs provide to prove that an ID is currently missing?
 2. Does returning the base and unit alongside the state give integrators enough context to reject a mismatched collection configuration?
 3. Is the distinction between current association and successful delivery clear enough for marketplaces? The original Quotrons contract can dissolve a linked Terminal when the recipient is exempt.
 
@@ -93,6 +96,6 @@ The fork tests run in a local EVM and broadcast nothing. Each network needs an a
 | Ink (57073) | `https://rpc-gel.inkonchain.com` | `INK_RPC_URL` | `--match-contract InkForkTest` |
 | Robinhood Chain (4663) | `https://robinhood.drpc.org` | `ROBINHOOD_RPC_URL` | `--match-contract QuotronsForkTest` |
 
-**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 33 local tests, 7 Ink fork tests and 7 Robinhood Chain fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
+**Verified with Foundry 1.7.1** on Solidity 0.8.20 and 0.8.26. Each compiler passed 44 local tests, 8 Ink fork tests and 8 Robinhood Chain fork tests. Each of the three fuzz tests ran 1,024 inputs. The default compiler is 0.8.26. Append `--use 0.8.20` to either test command for the other compiler.
 
 This is an independent discussion draft alongside [ethereum/ERCs#2459](https://github.com/ethereum/ERCs/pull/2459). It introduces no registry or changes to the core proposal. The sample adapter is undeployed and unaudited.
